@@ -3,7 +3,7 @@
 
   inputs = {
     # Use stable for servers — less churn, longer support window.
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     # Only for packages that need fixes stable hasn't picked up yet (see overlay below).
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -48,15 +48,6 @@
         # hermes-agent.nixosModules.default
         ./configuration.nix
         ./daily-check.nix
-        # Gitea 1.27.3 on 26.05 has ~27 CVEs (incl. SSRF, SSH auth bypass) only
-        # fixed in v28+. Drop this once 26.05 ships a fixed gitea.
-        {
-          nixpkgs.overlays = [
-            (final: prev: {
-              gitea = pkgsUnstable.gitea;
-            })
-          ];
-        }
       ];
     };
   };

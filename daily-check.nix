@@ -476,5 +476,5 @@ in
   boot.loader.grub.configurationLimit = 10;
 
   # The journal was 3.6 GB with no limit.
-  services.journald.extraConfig = "SystemMaxUse=500M";
+    services.journald.settings.Journal.SystemMaxUse = "500M";
 }
