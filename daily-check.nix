@@ -71,7 +71,7 @@ let
       sc() { as_dc signal-cli --config "$STATE/signal-cli" -a "$acct" "$@"; }
       # Linked devices must receive regularly or Signal eventually drops them.
       sc receive --timeout 5 >/dev/null 2>&1 || true
-      if sc send -g ${lib.escapeShellArg signalGroup} -m "$msg"; then
+      if sc send --notify-self -g ${lib.escapeShellArg signalGroup} -m "$msg"; then
         rm -f "$STATE/notify-failed"
       else
         echo "daily-check-notify: Signal send failed" >&2
