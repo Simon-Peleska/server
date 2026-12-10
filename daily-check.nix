@@ -9,7 +9,7 @@
 #   5. health checks + vulnix scan of the running closure
 #   6. Claude Code (as unprivileged `dailycheck`, read-only + web search)
 #      triages it into runs/<date>/report.md
-#   7. Signal "Note to Self" when anything needs attention, a step failed, or
+#   7. Signal message to the "Server" group when anything needs attention, a step failed, or
 #      as a weekly heartbeat on Mondays
 #
 # One-time setup (see README section in the commit / deploy notes):
@@ -44,6 +44,9 @@ let
 
   claude = pkgsUnstable.claude-code;
 
+  # Signal group "Server" (the linked account must be a member).
+  signalGroup = "OFhMidpUQQav51oHNKp8m4/f6y0u+W2KN2JTNrY+XXY=";
+
   common = ''
     STATE=${stateDir}
     as_dc() { if [ "$(id -u)" = 0 ]; then runuser -u dailycheck -- "$@"; else "$@"; fi; }
@@ -68,7 +71,7 @@ let
       sc() { as_dc signal-cli --config "$STATE/signal-cli" -a "$acct" "$@"; }
       # Linked devices must receive regularly or Signal eventually drops them.
       sc receive --timeout 5 >/dev/null 2>&1 || true
-      if sc send --note-to-self -m "$msg"; then
+      if sc send -g ${lib.escapeShellArg signalGroup} -m "$msg"; then
         rm -f "$STATE/notify-failed"
       else
         echo "daily-check-notify: Signal send failed" >&2
