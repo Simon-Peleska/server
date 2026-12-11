@@ -46,6 +46,8 @@ let
 
   # Signal group "Server" (the linked account must be a member).
   signalGroup = "OFhMidpUQQav51oHNKp8m4/f6y0u+W2KN2JTNrY+XXY=";
+  # JSON-RPC socket of the signal-cli daemon below; caldav reads messages from it.
+  signalSocket = "/run/signal-cli/socket";
 
   common = ''
     STATE=${stateDir}
@@ -54,39 +56,49 @@ let
 
   notify = pkgs.writeShellApplication {
     name = "daily-check-notify";
-    runtimeInputs = with pkgs; [ coreutils util-linux signal-cli ];
+    runtimeInputs = with pkgs; [ coreutils socat jq ];
     text = ''
       ${common}
       msg="$*"
       if [ -e "$STATE/notify-failed" ]; then
         msg="(previous notification on $(cat "$STATE/notify-failed") could not be delivered)"$'\n'"$msg"
       fi
-      if [ ! -s "$STATE/signal-account" ]; then
-        echo "daily-check-notify: Signal not linked, message was:" >&2
-        echo "$msg" >&2
-        date -u +%F > "$STATE/notify-failed"
+      # Any way out without a confirmed send records the failure, so the next
+      # notification mentions it.
+      sent=""
+      trap '[ -n "$sent" ] || { echo "daily-check-notify: not delivered, message was:" >&2; echo "$msg" >&2; date -u +%F > "$STATE/notify-failed"; }' EXIT
+      trap "" PIPE
+      [ -S ${signalSocket} ] || { echo "daily-check-notify: signal-cli daemon not running (not linked?)" >&2; exit 1; }
+      # The daemon owns the account, so sending goes through its socket. The
+      # connection also gets every received message; wait for our answer only.
+      req=$(jq -nc --arg g ${lib.escapeShellArg signalGroup} --arg m "$msg" \
+        '{jsonrpc: "2.0", id: "notify", method: "send", params: {groupId: $g, message: $m, notifySelf: true}}')
+      coproc SC { socat - UNIX-CONNECT:${signalSocket}; }
+      # SC is unset if socat already exited; the failed redirect then ends the script.
+      printf '%s\n' "$req" >&"''${SC[1]:-}"
+      resp=""
+      while IFS= read -r -t 60 line <&"''${SC[0]:-}"; do
+        case "$line" in *'"id":"notify"'*) resp=$line; break ;; esac
+      done
+      kill "''${SC_PID:-}" 2>/dev/null || true
+      if [ -z "$resp" ] || ! jq -e '.error == null' <<<"$resp" >/dev/null; then
+        echo "daily-check-notify: Signal send failed: ''${resp:-no answer from signal-cli}" >&2
         exit 1
       fi
-      acct=$(cat "$STATE/signal-account")
-      sc() { as_dc signal-cli --config "$STATE/signal-cli" -a "$acct" "$@"; }
-      # Linked devices must receive regularly or Signal eventually drops them.
-      sc receive --timeout 5 >/dev/null 2>&1 || true
-      if sc send --notify-self -g ${lib.escapeShellArg signalGroup} -m "$msg"; then
-        rm -f "$STATE/notify-failed"
-      else
-        echo "daily-check-notify: Signal send failed" >&2
-        date -u +%F > "$STATE/notify-failed"
-        exit 1
-      fi
+      sent=1
+      rm -f "$STATE/notify-failed"
     '';
   };
 
   signalLink = pkgs.writeShellApplication {
     name = "daily-check-signal-link";
-    runtimeInputs = with pkgs; [ coreutils util-linux gnugrep signal-cli qrencode notify ];
+    runtimeInputs = with pkgs; [ coreutils util-linux gnugrep signal-cli qrencode notify config.systemd.package ];
     text = ''
       ${common}
       [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
+      # Only one signal-cli may use the config at a time.
+      systemctl stop signal-cli.service
+      trap 'systemctl start signal-cli.service' EXIT
       echo "Open Signal on your phone → Settings → Linked devices → Link new device, then scan:"
       as_dc signal-cli --config "$STATE/signal-cli" link -n "server-1 daily-check" |
         while IFS= read -r line; do
@@ -99,6 +111,9 @@ let
       [ -n "$acct" ] || { echo "linking failed"; exit 1; }
       echo "$acct" > "$STATE/signal-account"
       chown dailycheck:dailycheck "$STATE/signal-account"
+      trap - EXIT
+      systemctl start signal-cli.service
+      for _ in $(seq 60); do [ -S ${signalSocket} ] && break; sleep 1; done
       daily-check-notify "✅ server-1 daily-check is linked to Signal."
       echo "Linked as $acct; test message sent."
     '';
@@ -427,6 +442,39 @@ in
   ];
 
   environment.systemPackages = [ notify signalLink update report ];
+
+  # The one process that uses the linked Signal account: daily-check-notify
+  # sends through its socket and caldav reads the received messages from it
+  # (suggestions for the calendar). Receiving all the time also keeps the
+  # linked device alive. Socket access = group `signal`. The UMask also makes
+  # the account's key files group `signal`; what keeps that group out of them
+  # is ${stateDir} being 0750 dailycheck:dailycheck (and signal-cli's own 0700).
+  users.groups.signal = { };
+  systemd.services.signal-cli = {
+    description = "signal-cli daemon for the linked account (notifications, caldav)";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.ConditionPathExists = "${stateDir}/signal-account";
+    script = ''
+      exec ${pkgs.signal-cli}/bin/signal-cli --config ${stateDir}/signal-cli -a "$(cat ${stateDir}/signal-account)" \
+        daemon --socket ${signalSocket} --receive-mode on-start --ignore-attachments --ignore-stories --ignore-avatars --ignore-stickers
+    '';
+    serviceConfig = {
+      User = "dailycheck";
+      Group = "signal";
+      UMask = "0007"; # socket rw for group signal
+      RuntimeDirectory = "signal-cli";
+      RuntimeDirectoryMode = "0750";
+      Restart = "always";
+      RestartSec = 10;
+      ProtectSystem = "strict";
+      ReadWritePaths = [ "${stateDir}/signal-cli" ];
+      ProtectHome = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+    };
+  };
 
   systemd.services.daily-check = {
     description = "Daily self-update of server-1 (flake update, build, switch)";
