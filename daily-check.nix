@@ -464,6 +464,9 @@ in
       User = "dailycheck";
       Group = "signal";
       UMask = "0007"; # socket rw for group signal
+      # Without a client it prints received messages (text included) to
+      # stdout; keep them out of the journal. Its log goes to stderr.
+      StandardOutput = "null";
       RuntimeDirectory = "signal-cli";
       RuntimeDirectoryMode = "0750";
       Restart = "always";
