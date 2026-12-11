@@ -33,6 +33,55 @@ let
   calDomain = "cal.simon-peleska.at";
   calPort = 5232;
   signalSocket = "/run/signal-cli/socket"; # see daily-check.nix
+  bridgeHome = "/var/lib/protonbridge";
+
+  # One-time Proton Mail login for caldav's email suggestions: sudo caldav-mail-login
+  mailLogin = pkgs.writeShellApplication {
+    name = "caldav-mail-login";
+    runtimeInputs = with pkgs; [ coreutils util-linux gnupg pass protonmail-bridge config.systemd.package ];
+    text = ''
+      [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }
+      as_bridge() { runuser -u protonbridge -- env HOME=${bridgeHome} PATH="$PATH" "$@"; }
+      # Bridge encrypts its settings with a key it keeps in a keychain; on a
+      # server that is `pass`, with a gpg key that has no passphrase.
+      if [ ! -e ${bridgeHome}/.password-store/.gpg-id ]; then
+        as_bridge gpg --batch --passphrase "" --quick-gen-key protonmail-bridge default default never
+        as_bridge pass init protonmail-bridge
+      fi
+      # Only one Bridge may use the settings at a time.
+      systemctl stop protonmail-bridge.service
+      trap 'systemctl start protonmail-bridge.service' EXIT
+      echo "In the Bridge shell: 'login' (Proton password and 2FA code), then 'info'"
+      echo "shows the IMAP user name and password for caldav. Then 'exit'."
+      as_bridge protonmail-bridge --cli
+      trap - EXIT
+      as_bridge gpgconf --kill gpg-agent
+      systemctl start protonmail-bridge.service
+      # An empty value would stop caldav from starting; quotes, backslashes and
+      # spaces would be mangled by systemd's EnvironmentFile parsing.
+      usable() {
+        case "$1" in
+        "" | *[[:space:]\"\'\\]*)
+          echo "Empty, or contains a space, quote or backslash; try again."
+          return 1
+          ;;
+        esac
+      }
+      while true; do
+        read -rp "IMAP user name from 'info': " user
+        usable "$user" && break
+      done
+      while true; do
+        read -rsp "IMAP password from 'info' (not shown): " pass
+        echo
+        usable "$pass" && break
+      done
+      printf 'MAIL_IMAP=127.0.0.1:1143\nMAIL_USER=%s\nMAIL_PASSWORD=%s\n' "$user" "$pass" |
+        install -D -m 600 /dev/stdin /etc/caldav/mail.env
+      systemctl restart caldav.service
+      echo "Done. The calendar page shows 'Email: connected since …' within a minute."
+    '';
+  };
 
   # Sylvies Geburtstagsseite — a small Go server; templates, CSS and images are
   # embedded in the binary, so there is no runtime state at all.
@@ -190,15 +239,16 @@ in
   # user name in X-Remote-User, so the server has no passwords of its own and
   # every user only sees /<user>/. Events are plain files in /var/lib/caldav.
   #
-  # Suggestions from Signal messages: caldav reads simon's messages from the
-  # signal-cli daemon (daily-check.nix) and asks the Hetzner Inference API.
-  # The API token goes in a file on the server (never committed); the unit
-  # doesn't start without it:
+  # Suggestions from messages: caldav reads simon's Signal messages from the
+  # signal-cli daemon (daily-check.nix) and his email from Proton Mail Bridge
+  # (below), and asks the Hetzner Inference API. The API token goes in a file
+  # on the server (never committed); the unit doesn't start without it:
   #   sudo install -D -m 600 /dev/stdin /etc/caldav/inference-token   # paste, Ctrl-D
+  # Email is off until `sudo caldav-mail-login` wrote /etc/caldav/mail.env.
   systemd.services.caldav = {
     description = "CalDAV server";
     wantedBy = [ "multi-user.target" ];
-    after = [ "network.target" "signal-cli.service" ];
+    after = [ "network.target" "signal-cli.service" "protonmail-bridge.service" ];
 
     environment = {
       ADDR = "127.0.0.1:${toString calPort}";
@@ -215,6 +265,7 @@ in
       Restart = "on-failure";
       DynamicUser = true;
       LoadCredential = "inference-token:/etc/caldav/inference-token";
+      EnvironmentFile = "-/etc/caldav/mail.env"; # MAIL_IMAP, MAIL_USER, MAIL_PASSWORD
       SupplementaryGroups = [ "signal" ]; # may use the signal-cli socket
       StateDirectory = "caldav";
       ProtectSystem = "strict";
@@ -222,6 +273,39 @@ in
       PrivateTmp = true;
       NoNewPrivileges = true;
       MemoryMax = "128M";
+    };
+  };
+
+  # Proton Mail Bridge: decrypts simon's Proton Mail and serves it over IMAP
+  # on 127.0.0.1:1143 (STARTTLS, self-signed) for caldav. It keeps a synced
+  # copy of the mailbox in ${bridgeHome}. Starts once caldav-mail-login has
+  # set up its keychain.
+  users.users.protonbridge = {
+    isSystemUser = true;
+    group = "protonbridge";
+    home = bridgeHome;
+    createHome = true;
+    homeMode = "700";
+  };
+  users.groups.protonbridge = { };
+  systemd.services.protonmail-bridge = {
+    description = "Proton Mail Bridge (IMAP for caldav)";
+    wantedBy = [ "multi-user.target" ];
+    after = [ "network-online.target" ];
+    wants = [ "network-online.target" ];
+    unitConfig.ConditionPathExists = "${bridgeHome}/.password-store/.gpg-id";
+    path = [ pkgs.pass pkgs.gnupg ];
+    environment.HOME = bridgeHome;
+    serviceConfig = {
+      ExecStart = "${pkgs.protonmail-bridge}/bin/protonmail-bridge --noninteractive";
+      User = "protonbridge";
+      Group = "protonbridge";
+      Restart = "always";
+      RestartSec = 10;
+      ProtectSystem = "strict";
+      ReadWritePaths = [ bridgeHome ];
+      PrivateTmp = true;
+      NoNewPrivileges = true;
     };
   };
 
@@ -536,7 +620,7 @@ in
     ];
   };
 
-  environment.systemPackages = [ pkgs.neovim ];
+  environment.systemPackages = [ pkgs.neovim mailLogin ];
 
   time.timeZone = "UTC";
 
