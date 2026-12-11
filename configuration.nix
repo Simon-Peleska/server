@@ -32,6 +32,7 @@ let
   };
   calDomain = "cal.simon-peleska.at";
   calPort = 5232;
+  signalSocket = "/run/signal-cli/socket"; # see daily-check.nix
 
   # Sylvies Geburtstagsseite — a small Go server; templates, CSS and images are
   # embedded in the binary, so there is no runtime state at all.
@@ -188,22 +189,33 @@ in
   # Loopback only. nginx terminates TLS and does the basic auth, then passes the
   # user name in X-Remote-User, so the server has no passwords of its own and
   # every user only sees /<user>/. Events are plain files in /var/lib/caldav.
+  #
+  # Suggestions from Signal messages: caldav reads simon's messages from the
+  # signal-cli daemon (daily-check.nix) and asks the Hetzner Inference API.
+  # The API token goes in a file on the server (never committed); the unit
+  # doesn't start without it:
+  #   sudo install -D -m 600 /dev/stdin /etc/caldav/inference-token   # paste, Ctrl-D
   systemd.services.caldav = {
     description = "CalDAV server";
     wantedBy = [ "multi-user.target" ];
-    after = [ "network.target" ];
+    after = [ "network.target" "signal-cli.service" ];
 
     environment = {
       ADDR = "127.0.0.1:${toString calPort}";
       DATA_DIR = "/var/lib/caldav";
       TURSO_GO_CACHE_DIR = "/tmp";
       TZ = "Europe/Vienna";
+      MSG_USER = "simon";
+      INFERENCE_TOKEN_FILE = "%d/inference-token";
+      SIGNAL_SOCKET = signalSocket;
     };
 
     serviceConfig = {
       ExecStart = "${inputs.caldav-server.packages.x86_64-linux.default}/bin/caldav";
       Restart = "on-failure";
       DynamicUser = true;
+      LoadCredential = "inference-token:/etc/caldav/inference-token";
+      SupplementaryGroups = [ "signal" ]; # may use the signal-cli socket
       StateDirectory = "caldav";
       ProtectSystem = "strict";
       ProtectHome = true;
