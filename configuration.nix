@@ -258,6 +258,7 @@ in
       MSG_USER = "simon";
       INFERENCE_TOKEN_FILE = "%d/inference-token";
       SIGNAL_SOCKET = signalSocket;
+      SIGNAL_NOTIFY_GROUP = "Kalender"; # suggestions and alarms go there; 👍/👎 approves
     };
 
     serviceConfig = {
