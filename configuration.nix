@@ -245,6 +245,9 @@ in
   # on the server (never committed); the unit doesn't start without it:
   #   sudo install -D -m 600 /dev/stdin /etc/caldav/inference-token   # paste, Ctrl-D
   # Email is off until `sudo caldav-mail-login` wrote /etc/caldav/mail.env.
+  # Mailing work-hour appointments to the work address is off until
+  # ./caldav-work-email.sh (on the laptop) copied it from Proton Pass into
+  # /etc/caldav/work.env.
   systemd.services.caldav = {
     description = "CalDAV server";
     wantedBy = [ "multi-user.target" ];
@@ -259,6 +262,7 @@ in
       INFERENCE_TOKEN_FILE = "%d/inference-token";
       SIGNAL_SOCKET = signalSocket;
       SIGNAL_NOTIFY_GROUP = "Kalender"; # suggestions and alarms go there; 👍/👎 approves
+      MAIL_SMTP = "127.0.0.1:1025"; # Bridge's SMTP, for the work invitations
     };
 
     serviceConfig = {
@@ -266,7 +270,10 @@ in
       Restart = "on-failure";
       DynamicUser = true;
       LoadCredential = "inference-token:/etc/caldav/inference-token";
-      EnvironmentFile = "-/etc/caldav/mail.env"; # MAIL_IMAP, MAIL_USER, MAIL_PASSWORD
+      EnvironmentFile = [
+        "-/etc/caldav/mail.env" # MAIL_IMAP, MAIL_USER, MAIL_PASSWORD
+        "-/etc/caldav/work.env" # WORK_EMAIL
+      ];
       SupplementaryGroups = [ "signal" ]; # may use the signal-cli socket
       StateDirectory = "caldav";
       ProtectSystem = "strict";
