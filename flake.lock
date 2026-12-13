@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797162162,
-        "narHash": "sha256-BgjFrLBtZjOUj5f0shK2/35KDkIdQjPj1om9vvACh2Y=",
+        "lastModified": 1797175202,
+        "narHash": "sha256-+uwxH3BiRBYx1G5aM6X7D3ToMhc4moH9ejxWML7IlE8=",
         "owner": "Simon-Peleska",
         "repo": "caldav-server",
-        "rev": "7d86e7da9f920128fca84e918fc3f44f771851b0",
+        "rev": "737261af1d335c7f2fbb42441526b66e36eb3039",
         "type": "github"
       },
       "original": {
