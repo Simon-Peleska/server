@@ -352,7 +352,9 @@ in
   # ── nginx + HTTPS ──────────────────────────────────────────────────────────
   security.acme = {
     acceptTerms = true;
-    defaults.email = ""; # used for expiry notifications
+    # null = register without an email. "" breaks the renew safety check in 26.11
+    # (it looks for a key file named ".key"), so every renewal failed.
+    defaults.email = null;
   };
 
   services.nginx = {
