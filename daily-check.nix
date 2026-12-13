@@ -40,6 +40,8 @@ let
     "mosaic.simon-peleska.at 401"
     "janosch.simon-peleska.at 401"
     "cal.simon-peleska.at 401"
+    "mosaic.wien 401"
+    "www.mosaic.wien 401"
   ];
 
   claude = pkgsUnstable.claude-code;
@@ -235,10 +237,11 @@ let
       ATTENTION = something the owner should act on (a fix available that isn't
                   deployed, failed unit, warnings, disk > 85 %, unexpected open
                   port, suspicious logins, a TLS cert with < 21 days left).
-                  A failed acme-order-renew-* unit alone is NOT a reason for
-                  ATTENTION: its timer retries and Let's Encrypt often fails
-                  transiently; mention it only if that cert has < 21 days left
-                  (see "TLS certificates" in health.txt). Don't use ATTENTION for issues the
+                  Any acme-order-renew-* unit listed as failed or auto-restart
+                  in the "ACME renewals" section of health.txt is ATTENTION:
+                  the units skip fast when the cert is fresh, so one still
+                  failing hours after its timer fired is a real fault (e.g. a
+                  broken account key), not Let's Encrypt flakiness. Don't use ATTENTION for issues the
                   previous report already raised that the owner can't act on yet;
                   list those under "Known" instead.
       OK        = nothing to do.
@@ -319,6 +322,11 @@ let
         done <<'EOF'
       ${lib.concatStringsSep "\n" sites}
       EOF
+        echo; echo "## ACME renewals (acme-order-renew-* units not healthy)"
+        # Failing units sit in "activating (auto-restart)", which --failed misses.
+        acme_bad=$(systemctl list-units 'acme-order-renew-*' --all --no-legend --plain |
+          awk '$3 != "inactive" && $4 != "dead" { print $1, $3, $4 }')
+        echo "''${acme_bad:-all ok}"
         echo; echo "## Disk"; df -h / | tail -n1
         echo; echo "## Memory"; free -h
         echo; echo "## Listening sockets (non-loopback)"
