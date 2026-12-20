@@ -30,8 +30,23 @@ let
       add_header Cache-Control "no-cache" always;
     '';
   };
-  calDomain = "cal.simon-peleska.at";
+  calDomain = "cal.simon-peleska.at"; # the web app
+  caldavDomain = "caldav.simon-peleska.at"; # CalDAV clients
   calPort = 5232;
+  calSite = {
+    enableACME = true;
+    forceSSL = true;
+    basicAuthFile = "/etc/nginx/caldav.htpasswd";
+
+    locations."/" = {
+      proxyPass = "http://127.0.0.1:${toString calPort}";
+      extraConfig = ''
+        proxy_set_header X-Remote-User $remote_user;
+      '';
+    };
+    # Clients probe these to find the server.
+    locations."/.well-known/caldav".return = "301 /";
+  };
   signalSocket = "/run/signal-cli/socket"; # see daily-check.nix
   bridgeHome = "/var/lib/protonbridge";
 
@@ -470,23 +485,14 @@ in
     virtualHosts."www.${mosaicWienDomain}" = mosaicWienSite;
 
     # Create the password file on the server (never committed). The basic-auth
-    # user name is the CalDAV user; point clients at https://${calDomain}/
+    # user name is the CalDAV user; point calendar apps at https://${caldavDomain}/
+    # and the browser at https://${calDomain}/. Both reach the same server, which
+    # tells the web app and CalDAV apart by path, so calendar apps set up on
+    # ${calDomain} before keep working.
     #   nix-shell -p apacheHttpd --run 'htpasswd -B -c /etc/nginx/caldav.htpasswd simon'
     #   chown root:nginx /etc/nginx/caldav.htpasswd && chmod 640 ...
-    virtualHosts.${calDomain} = {
-      enableACME = true;
-      forceSSL = true;
-      basicAuthFile = "/etc/nginx/caldav.htpasswd";
-
-      locations."/" = {
-        proxyPass = "http://127.0.0.1:${toString calPort}";
-        extraConfig = ''
-          proxy_set_header X-Remote-User $remote_user;
-        '';
-      };
-      # Clients probe these to find the server.
-      locations."/.well-known/caldav".return = "301 /";
-    };
+    virtualHosts.${calDomain} = calSite;
+    virtualHosts.${caldavDomain} = calSite;
 
     virtualHosts.${geburtstagDomain} = {
       enableACME = true;
