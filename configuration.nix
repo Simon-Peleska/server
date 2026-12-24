@@ -15,6 +15,7 @@ let
   # hermesPort = 9119;
   geburtstagDomain = "geburtstag.simon-peleska.at";
   geburtstagPort = 8090;
+  weihnachtenDomain = "weihnachten.simon-peleska.at";
   willyDomain = "janosch.simon-peleska.at";
   willyPort = 8095;
   mosaicDomain = "mosaic.simon-peleska.at";
@@ -342,6 +343,7 @@ in
     "d /srv/willy 0755 admin users -"
     "d /srv/mosaic 0755 admin users -"
     "d /srv/mosaic-wien 0755 admin users -"
+    "d /srv/weihnachten 0755 admin users -"
   ];
 
   systemd.services.willy = {
@@ -501,6 +503,18 @@ in
       locations."/" = {
         proxyPass = "http://127.0.0.1:${toString geburtstagPort}";
       };
+    };
+
+    # Static Christmas page, uploaded to /srv/weihnachten by deploy.sh in the
+    # weihnachten repo (kept out of git here because it is personal).
+    virtualHosts.${weihnachtenDomain} = {
+      enableACME = true;
+      forceSSL = true;
+      root = "/srv/weihnachten";
+      locations."/".tryFiles = "$uri $uri/ =404";
+      extraConfig = ''
+        add_header Cache-Control "no-cache" always;
+      '';
     };
 
     virtualHosts.${jellyfinDomain} = {
