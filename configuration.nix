@@ -19,6 +19,28 @@ let
   willyDomain = "janosch.simon-peleska.at";
   willyPort = 8095;
   mosaicDomain = "mosaic.simon-peleska.at";
+  mosaicHausDomain = "haus.mosaic.wien";
+  mosaicInternDomain = "intern.haus.mosaic.wien";
+  # The 3D house viewer. The viewer loads the build with the flats on any host
+  # starting with "intern."; website/deploy.sh uploads the flat files only there.
+  # Both hosts share one password, as the ?intern=1 flag did before.
+  mosaicHausSite = root: {
+    enableACME = true;
+    forceSSL = true;
+    inherit root;
+    basicAuthFile = "/etc/nginx/mosaic.htpasswd";
+    locations."/".tryFiles = "$uri $uri/ =404";
+    # Vienna tiles are named by their content hash.
+    locations."/assets/vienna/" = {
+      tryFiles = "$uri =404";
+      extraConfig = ''
+        add_header Cache-Control "private, max-age=31536000, immutable" always;
+      '';
+    };
+    extraConfig = ''
+      add_header Cache-Control $mosaic_cache_control always;
+    '';
+  };
   mosaicWienDomain = "mosaic.wien";
   mosaicWienSite = {
     enableACME = true;
@@ -341,7 +363,8 @@ in
   # the service. The saves live in /var/lib/willy.
   systemd.tmpfiles.rules = [
     "d /srv/willy 0755 admin users -"
-    "d /srv/mosaic 0755 admin users -"
+    "d /srv/mosaic-haus 0755 admin users -"
+    "d /srv/mosaic-intern 0755 admin users -"
     "d /srv/mosaic-wien 0755 admin users -"
     "d /srv/weihnachten 0755 admin users -"
   ];
@@ -459,21 +482,16 @@ in
       };
     };
 
+    virtualHosts.${mosaicHausDomain} = mosaicHausSite "/srv/mosaic-haus";
+    virtualHosts.${mosaicInternDomain} = mosaicHausSite "/srv/mosaic-intern";
+    # The viewer's old address; old links keep working.
     virtualHosts.${mosaicDomain} = {
       enableACME = true;
       forceSSL = true;
-      root = "/srv/mosaic";
-      basicAuthFile = "/etc/nginx/mosaic.htpasswd";
-      locations."/".tryFiles = "$uri $uri/ =404";
-      # Vienna tiles are named by their content hash.
-      locations."/assets/vienna/" = {
-        tryFiles = "$uri =404";
-        extraConfig = ''
-          add_header Cache-Control "private, max-age=31536000, immutable" always;
-        '';
-      };
+      globalRedirect = mosaicHausDomain;
+      # Old links to the flats used ?intern=1.
       extraConfig = ''
-        add_header Cache-Control $mosaic_cache_control always;
+        if ($arg_intern = 1) { return 301 https://${mosaicInternDomain}$request_uri; }
       '';
     };
 
@@ -586,7 +604,7 @@ in
         logpath = "/var/log/nginx/access.log";
         backend = "auto";
       };
-      # Brute force against the basic auth on ${willyDomain}, ${mosaicDomain} and ${mosaicWienDomain}.
+      # Brute force against the basic auth on ${willyDomain}, ${mosaicHausDomain}, ${mosaicInternDomain} and ${mosaicWienDomain}.
       nginx-http-auth.settings = {
         enabled = true;
         logpath = "/var/log/nginx/error.log";
